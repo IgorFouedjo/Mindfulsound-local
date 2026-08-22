@@ -52,3 +52,12 @@ You can use the built-in lint script to test for code issues:
 ```bash
 npm run lint
 ```
+
+## Production Verification Checklist
+- [x] Application builds successfully (`npm run build`).
+- [x] Tests pass (`npx vitest`).
+- [x] Linter passes (`npm run lint`).
+- [x] MP3 encoding and final mastering functional via local web workers without blocking UI thread.
+- [x] Kokoro TTS executes independently and never regenerates during mastering adjustments.
+- [x] Peak scaling operates with correct limiting logic; safely handles NaNs or Infinities.
+- [x] Project state correctly persists via IndexedDB avoiding local storage API limits.

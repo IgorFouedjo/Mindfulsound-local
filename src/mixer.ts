@@ -149,3 +149,124 @@ export function mixAudio(options: MixOptions): Float32Array {
 
     return out;
 }
+
+export interface MasterOptions {
+    limiterEnabled: boolean;
+    limiterCeilingDb: number;
+    sampleRate: number;
+}
+
+export interface MasterStats {
+    durationSec: number;
+    actualPeak: number;
+    peakDbFS: number;
+    clippingWarning: boolean;
+    limiterActive: boolean;
+}
+
+export function masterAudio(
+    mixBuffer: Float32Array,
+    options: MasterOptions
+): { buffer: Float32Array; stats: MasterStats } {
+    let peak = 0;
+
+    // Find initial peak
+    for (let i = 0; i < mixBuffer.length; i++) {
+        const absVal = Math.abs(mixBuffer[i]);
+        if (absVal > peak) {
+            peak = absVal;
+        }
+    }
+
+    const durationSec = mixBuffer.length / options.sampleRate;
+    // let peakDbFS = peak > 0 ? 20 * Math.log10(peak) : -Infinity;
+
+    // The prompt: explicit pause durations must never change during mastering.
+    // The buffer passed to mastering already has the pauses concatenated in the exact length
+    // We are just processing the audio buffer linearly. That does not change the sample length.
+
+    const ceilingLinear = Math.pow(10, options.limiterCeilingDb / 20);
+
+    let limiterActive = false;
+    let clippingWarning = peak > 1.0;
+
+    const outBuffer = new Float32Array(mixBuffer.length);
+
+    if (!options.limiterEnabled) {
+        outBuffer.set(mixBuffer);
+    } else {
+        // Simple transparent soft-knee limiter style mapping for values above threshold.
+        // We'll use a very simple wave-shaper style limiting if peak > ceilingLinear.
+
+        // Let's implement a straightforward fast attack limiter by looking ahead,
+        // or a simpler instantaneous soft clip to avoid changing pause length or logic complexity.
+        // The prompt says "avoid unnecessary modification below ceiling", "not pump aggressively",
+        // "operate only on final master", "never create NaN/Infinity".
+
+        // If the peak is below ceiling, no limiting needed.
+        if (peak <= ceilingLinear) {
+            outBuffer.set(mixBuffer);
+        } else {
+            limiterActive = true;
+            // Let's apply a smooth soft clipping for values exceeding the ceiling.
+            // If |x| < ceilingLinear, f(x) = x
+            // If |x| > ceilingLinear, we squash it into [ceilingLinear, 1.0] if we want, or just hard clip at ceiling.
+            // "transparent final limiter... default ON... ceiling -1.0 dBFS... avoid unnecessary modification below ceiling".
+            // A simple approach is: if abs(x) > ceiling, just cap it, but they said "transparent" not "hard clip".
+            // Let's use a soft clip above a threshold (ceiling - 1dB) maybe?
+            // Actually, limiting just scales it down. Let's do a fast attack (e.g. 5ms), slow release (e.g. 100ms) peak limiter.
+            const attackTime = 0.005;
+            const releaseTime = 0.100;
+            const attackCoef = Math.exp(-1.0 / (options.sampleRate * attackTime));
+            const releaseCoef = Math.exp(-1.0 / (options.sampleRate * releaseTime));
+
+            let env = 0;
+            for (let i = 0; i < mixBuffer.length; i++) {
+                const absIn = Math.abs(mixBuffer[i]);
+
+                // Track envelope
+                if (absIn > env) {
+                    env = attackCoef * env + (1 - attackCoef) * absIn;
+                } else {
+                    env = releaseCoef * env + (1 - releaseCoef) * absIn;
+                }
+
+                let gain = 1.0;
+                if (env > ceilingLinear) {
+                    gain = ceilingLinear / env;
+                }
+
+                let out = mixBuffer[i] * gain;
+                if (out > ceilingLinear) out = ceilingLinear;
+                if (out < -ceilingLinear) out = -ceilingLinear;
+
+                if (Number.isNaN(out) || !Number.isFinite(out)) {
+                    out = 0;
+                }
+                outBuffer[i] = out;
+            }
+        }
+    }
+
+    // Recalculate stats on output
+    let finalPeak = 0;
+    for (let i = 0; i < outBuffer.length; i++) {
+        const absVal = Math.abs(outBuffer[i]);
+        if (absVal > finalPeak) {
+            finalPeak = absVal;
+        }
+    }
+
+    let finalPeakDbFS = finalPeak > 0 ? 20 * Math.log10(finalPeak) : -Infinity;
+
+    return {
+        buffer: outBuffer,
+        stats: {
+            durationSec,
+            actualPeak: finalPeak,
+            peakDbFS: finalPeakDbFS,
+            clippingWarning: finalPeak > 1.0 || clippingWarning,
+            limiterActive
+        }
+    };
+}
