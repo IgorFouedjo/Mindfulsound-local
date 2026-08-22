@@ -40,10 +40,10 @@ self.addEventListener('message', async (e: MessageEvent) => {
         throw new Error('Model is not loaded yet.');
       }
 
-      const { text, voice } = payload;
+      const { text, voice, naturalPacing, basePacingMs } = payload;
 
       self.postMessage({ type: 'STATUS', payload: 'Parsing script...' });
-      const blocks = parseScript(text);
+      const blocks = parseScript(text, { naturalPacing, basePacingMs });
 
       self.postMessage({ type: 'STATUS', payload: 'Generating speech...' });
 
