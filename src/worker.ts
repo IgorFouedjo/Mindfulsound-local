@@ -1,4 +1,5 @@
 import { KokoroTTS } from 'kokoro-js';
+import { parseScript } from './parser';
 
 let tts: KokoroTTS | null = null;
 
@@ -19,7 +20,9 @@ self.addEventListener('message', async (e: MessageEvent) => {
             const adapter = await navigator.gpu.requestAdapter();
             if (adapter) isWebGPU = true;
         }
-      } catch(e) {}
+      } catch {
+        // Ignored
+      }
       const device = isWebGPU ? 'webgpu' : 'wasm';
       const dtype = isWebGPU ? 'fp32' : 'q8'; // fp32 recommended for webgpu, q8 for wasm
 
@@ -39,25 +42,46 @@ self.addEventListener('message', async (e: MessageEvent) => {
 
       const { text, voice } = payload;
 
+      self.postMessage({ type: 'STATUS', payload: 'Parsing script...' });
+      const blocks = parseScript(text);
+
       self.postMessage({ type: 'STATUS', payload: 'Generating speech...' });
 
-      // Generate audio
-      const audio = await tts.generate(text, { voice });
+      const audioChunks: Float32Array[] = [];
+      let commonSampleRate = 24000; // Kokoro default
 
-      // The audio object should have some way to get audio data, e.g. .audio or .toBlob()
-      // Let's get the raw Float32Array from transformers.js audio output
-      let audioBuffer: Float32Array;
-      let sampleRate: number;
+      for (let i = 0; i < blocks.length; i++) {
+        const block = blocks[i];
 
-      if (audio.audio && audio.sampling_rate) {
-        audioBuffer = audio.audio;
-        sampleRate = audio.sampling_rate;
-      } else {
-        throw new Error('Unexpected audio format from KokoroTTS');
+        if (block.type === 'speech') {
+          self.postMessage({ type: 'STATUS', payload: `Generating block ${i + 1} of ${blocks.length}...` });
+          const audio = await tts.generate(block.text, { voice });
+
+          if (audio.audio && audio.sampling_rate) {
+            audioChunks.push(audio.audio);
+            commonSampleRate = audio.sampling_rate;
+          } else {
+            throw new Error('Unexpected audio format from KokoroTTS');
+          }
+        } else if (block.type === 'pause') {
+           const numSamples = Math.floor(block.duration * commonSampleRate);
+           const silenceChunk = new Float32Array(numSamples); // Filled with 0s by default
+           audioChunks.push(silenceChunk);
+        }
+      }
+
+      self.postMessage({ type: 'STATUS', payload: 'Assembling audio...' });
+
+      const totalLength = audioChunks.reduce((acc, chunk) => acc + chunk.length, 0);
+      const combinedBuffer = new Float32Array(totalLength);
+      let offset = 0;
+      for (const chunk of audioChunks) {
+        combinedBuffer.set(chunk, offset);
+        offset += chunk.length;
       }
 
       // Convert Float32Array to WAV blob for easy playback and download
-      const wavBlob = encodeWAV(audioBuffer, sampleRate);
+      const wavBlob = encodeWAV(combinedBuffer, commonSampleRate);
 
       self.postMessage({ type: 'GENERATED', payload: { audioUrl: URL.createObjectURL(wavBlob) } });
     } else if (type === 'GET_VOICES') {

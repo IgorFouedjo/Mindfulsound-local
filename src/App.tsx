@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { VOICES } from "./voices";
+import { parseScript, getScriptStats } from './parser';
 
 import './App.css';
 
@@ -58,6 +59,11 @@ function App() {
       payload: { model_id: 'onnx-community/Kokoro-82M-v1.0-ONNX' }
     });
   };
+
+  const scriptStats = useMemo(() => {
+    const blocks = parseScript(text);
+    return getScriptStats(blocks);
+  }, [text]);
 
   const handleGenerate = () => {
     if (!text.trim()) return;
@@ -135,6 +141,10 @@ function App() {
             rows={10}
             placeholder="Paste your meditation or narration script here..."
           />
+
+          <div className="script-stats" style={{ fontSize: '0.9em', color: '#555', margin: '10px 0' }}>
+            <strong>Script Stats:</strong> {scriptStats.wordCount} words, {scriptStats.speechBlocksCount} speech block{scriptStats.speechBlocksCount !== 1 && 's'}, {scriptStats.pauseDuration}s explicit pauses. Est. duration: {Math.round(scriptStats.estimatedDuration)}s.
+          </div>
 
           <button
             className="generate-btn"
