@@ -1,12 +1,18 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
-import React from 'react';
-import { VOICES } from "./voices";
-import { parseScript, getScriptStats } from './parser';
-import { mixAudio } from './mixer';
-
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import './App.css';
+import { VOICES } from "./voices";
+import { mixAudio, type MixOptions } from "./mixer";
+import { parseScript, getScriptStats } from './parser';
 
-// Helper to encode Float32Array to WAV format
+// Components
+import { Header } from './components/Header';
+import { WorkflowNav, type WorkflowSection } from "./components/WorkflowNav";
+import { ScriptWorkspace } from './components/ScriptWorkspace';
+import { VoiceWorkspace } from './components/VoiceWorkspace';
+import { BackgroundWorkspace } from './components/BackgroundWorkspace';
+import { MixWorkspace } from './components/MixWorkspace';
+import { TransportBar } from './components/TransportBar';
+
 function encodeWAV(samples: Float32Array, sampleRate: number): Blob {
   const buffer = new ArrayBuffer(44 + samples.length * 2);
   const view = new DataView(buffer);
@@ -34,73 +40,97 @@ function encodeWAV(samples: Float32Array, sampleRate: number): Blob {
   let offset = 44;
   for (let i = 0; i < samples.length; i++, offset += 2) {
     let s = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    s = s < 0 ? s * 0x8000 : s * 0x7FFF;
+    view.setInt16(offset, s, true);
   }
 
   return new Blob([view], { type: 'audio/wav' });
 }
 
 function App() {
-  const [status, setStatus] = useState<string>('Ready to load model.');
-  const [isReady, setIsReady] = useState<boolean>(false);
-  const [isGenerating, setIsGenerating] = useState<boolean>(false);
-  const [text, setText] = useState<string>('Life is like a box of chocolates. You never know what you\'re gonna get.');
-  const [voice, setVoice] = useState<string>('af_heart');
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<WorkflowSection>('script');
+
+  const [text, setText] = useState('');
+  const [voice, setVoice] = useState(Object.keys(VOICES)[0]);
+  const [status, setStatus] = useState('Idle');
   const [progressInfo, setProgressInfo] = useState<any>(null);
+  const [isReady, setIsReady] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
 
-  const [narrationVolume, setNarrationVolume] = useState<number>(1.0);
-  const [backgroundVolume, setBackgroundVolume] = useState<number>(0.15);
-  const [duckingEnabled, setDuckingEnabled] = useState<boolean>(true);
-  const [fadeInMs, setFadeInMs] = useState<number>(2000);
-  const [fadeOutMs, setFadeOutMs] = useState<number>(3000);
 
+  const [audioUrl, setAudioUrl] = useState<string | null>(null);
+  const [narrationOnlyUrl, setNarrationOnlyUrl] = useState<string | null>(null);
+  const [narrationDuration, setNarrationDuration] = useState<number | null>(null);
+
+  const [device, setDevice] = useState('');
+  const [dtype, setDtype] = useState('');
+
+  // Background audio state
   const [bgFileName, setBgFileName] = useState<string | null>(null);
   const [bgDuration, setBgDuration] = useState<number | null>(null);
   const [bgAudioUrl, setBgAudioUrl] = useState<string | null>(null);
-  const [narrationDuration, setNarrationDuration] = useState<number | null>(null);
-  const bgAudioContext = useRef<AudioContext | null>(null);
-  const bgAudioBufferRef = useRef<Float32Array | null>(null);
 
-  const narrationBufferRef = useRef<{buffer: Float32Array, sampleRate: number} | null>(null);
-  const [narrationOnlyUrl, setNarrationOnlyUrl] = useState<string | null>(null);
+  // Mixing settings
+  const [narrationVolume, setNarrationVolume] = useState(1.0);
+  const [backgroundVolume, setBackgroundVolume] = useState(0.3);
+  const [duckingEnabled, setDuckingEnabled] = useState(true);
+  const [fadeInMs, setFadeInMs] = useState(2000);
+  const [fadeOutMs, setFadeOutMs] = useState(4000);
+
+  // Parser Settings
+  const [naturalPacing, setNaturalPacing] = useState(true);
+  const [basePacingMs, setBasePacingMs] = useState(280);
 
   const worker = useRef<Worker | null>(null);
 
-  const handleRemix = React.useCallback(() => {
+  // Audio refs
+  const narrationBufferRef = useRef<Float32Array | null>(null);
+  const bgAudioBufferRef = useRef<Float32Array | null>(null);
+  const narrationSampleRateRef = useRef<number>(24000);
+  const bgAudioContext = useRef<AudioContext | null>(null);
+
+  const handleRemix = useCallback(() => {
     if (!narrationBufferRef.current) return;
-    const { buffer: narration, sampleRate } = narrationBufferRef.current;
 
-    const background = bgAudioBufferRef.current || new Float32Array(0);
+    setStatus('Rendering mix...');
 
-    const mixed = mixAudio({
-      narration,
-      background,
-      sampleRate,
-      narrationVolume,
-      backgroundVolume,
-      duckingEnabled,
-      duckingAttackMs: 400,
-      duckingReleaseMs: 1000,
-      duckingReductionDb: 10,
-      fadeInMs,
-      fadeOutMs
-    });
+    setTimeout(() => {
+      try {
+        const mixOpts: MixOptions = {
+          narration: narrationBufferRef.current!,
+          background: bgAudioBufferRef.current || new Float32Array(0),
+          sampleRate: narrationSampleRateRef.current,
+          narrationVolume,
+          backgroundVolume,
+          duckingEnabled,
+          duckingAttackMs: 10,
+          duckingReleaseMs: 500,
+          duckingReductionDb: 12,
+          fadeInMs,
+          fadeOutMs
+        };
 
-    const wavBlob = encodeWAV(mixed, sampleRate);
-    setAudioUrl(prev => {
-      if (prev) URL.revokeObjectURL(prev);
-      return URL.createObjectURL(wavBlob);
-    });
+        const mixedBuffer = mixAudio(mixOpts);
+        const wavBlob = encodeWAV(mixedBuffer, mixOpts.sampleRate);
+
+        setAudioUrl(prev => {
+          if (prev) URL.revokeObjectURL(prev);
+          return URL.createObjectURL(wavBlob);
+        });
+
+        setStatus('Ready');
+      } catch (err: any) {
+        setStatus(`Mix error: ${err.message}`);
+      }
+    }, 10);
   }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs]);
 
   useEffect(() => {
-    // Initialize worker
     worker.current = new Worker(new URL('./worker.ts', import.meta.url), {
       type: 'module'
     });
 
-    worker.current.onmessage = (e: MessageEvent) => {
+    worker.current.onmessage = (e) => {
       const { type, payload } = e.data;
 
       switch (type) {
@@ -112,19 +142,21 @@ function App() {
           break;
         case 'READY':
           setIsReady(true);
-          setStatus(`Model loaded on ${payload.device} (${payload.dtype}). Ready to generate.`);
+          setDevice(payload.device);
+          setDtype(payload.dtype);
+          setStatus('Voice Engine Ready');
           break;
         case 'GENERATED':
-          narrationBufferRef.current = payload;
+          narrationBufferRef.current = payload.buffer;
+          narrationSampleRateRef.current = payload.sampleRate;
+
           const wavBlob = encodeWAV(payload.buffer, payload.sampleRate);
           setNarrationOnlyUrl(prev => {
-            if (prev) URL.revokeObjectURL(prev);
-            return URL.createObjectURL(wavBlob);
+             if (prev) URL.revokeObjectURL(prev);
+             return URL.createObjectURL(wavBlob);
           });
           setNarrationDuration(payload.buffer.length / payload.sampleRate);
-          // trigger re-render to do mix in another effect or directly but we'll do it later using a separate effect or just update ref then call mix
-          // actually calling handleRemix directly won't use updated state if not careful, but the refs are fine.
-          // To fix the linting, we will rely on a new effect to call remix when the narration buffer is updated.
+
           setIsGenerating(false);
           setStatus('Speech generated successfully.');
           break;
@@ -135,23 +167,22 @@ function App() {
       }
     };
 
+    // Auto load model
+    setStatus('Requesting model load...');
+    worker.current.postMessage({
+      type: 'LOAD_MODEL',
+      payload: { model_id: 'onnx-community/Kokoro-82M-v1.0-ONNX' }
+    });
+
     return () => {
       worker.current?.terminate();
     };
   }, []);
 
-  const handleLoadModel = () => {
-    setStatus('Requesting model load...');
-    worker.current?.postMessage({
-      type: 'LOAD_MODEL',
-      payload: { model_id: 'onnx-community/Kokoro-82M-v1.0-ONNX' }
-    });
-  };
-
   const scriptStats = useMemo(() => {
-    const blocks = parseScript(text);
+    const blocks = parseScript(text, { naturalPacing, basePacingMs });
     return getScriptStats(blocks);
-  }, [text]);
+  }, [text, naturalPacing, basePacingMs]);
 
   const handleGenerate = () => {
     if (!text.trim()) return;
@@ -163,11 +194,10 @@ function App() {
 
     worker.current?.postMessage({
       type: 'GENERATE',
-      payload: { text, voice }
+      payload: { text, voice, naturalPacing, basePacingMs }
     });
   };
 
-  // Re-mix automatically when settings change or when generated
   useEffect(() => {
     if (narrationBufferRef.current) {
         handleRemix();
@@ -180,10 +210,8 @@ function App() {
 
     setBgFileName(file.name);
 
-    // Read and decode the file
     const arrayBuffer = await file.arrayBuffer();
     if (!bgAudioContext.current) {
-        // We decode background audio to 24000 to match Kokoro sample rate for easy mixing
         bgAudioContext.current = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 24000 });
     }
 
@@ -191,7 +219,6 @@ function App() {
       const audioBuffer = await bgAudioContext.current.decodeAudioData(arrayBuffer);
       setBgDuration(audioBuffer.duration);
 
-      // Get left channel or mixdown to mono
       const mono = new Float32Array(audioBuffer.length);
       const left = audioBuffer.getChannelData(0);
       if (audioBuffer.numberOfChannels > 1) {
@@ -229,156 +256,78 @@ function App() {
       if (narrationBufferRef.current) handleRemix();
   };
 
-  const renderProgress = () => {
-    if (!progressInfo) return null;
-    if (progressInfo.status === 'init') {
-      return <div>Loading {progressInfo.file}...</div>;
-    }
-    if (progressInfo.status === 'progress') {
-      const percent = Math.round((progressInfo.loaded / progressInfo.total) * 100);
-      return <div>Downloading {progressInfo.file}: {percent}%</div>;
-    }
-    if (progressInfo.status === 'done') {
-      return <div>Downloaded {progressInfo.file}.</div>;
-    }
-    if (progressInfo.status === 'ready') {
-      return null;
-    }
-    return null;
-  };
-
   return (
-    <div className="container">
-      <h1>MindfulSound Local</h1>
-      <p className="privacy-notice">
-        <strong>Privacy Notice:</strong> Speech generation runs locally on this device. No data is sent to any server.
-      </p>
+    <div className="app-shell">
+      <Header isReady={isReady} device={device} dtype={dtype} />
 
-      <div className="status-panel">
-        <strong>Status:</strong> {status}
-        <div className="progress-container">
-          {renderProgress()}
-        </div>
+      <div className="main-layout">
+        <aside className="sidebar">
+          <WorkflowNav activeSection={activeSection} onSelect={setActiveSection} />
+
+          <div className="status-area">
+            <strong>Status:</strong>
+            <p className={status.toLowerCase().includes('error') ? 'error-text' : ''}>{status}</p>
+            {progressInfo && progressInfo.status === 'progress' && (
+              <p style={{fontSize: '0.8em', color: '#666', marginTop: '4px'}}>
+                Downloading {progressInfo.file}: {Math.round((progressInfo.loaded / progressInfo.total) * 100)}%
+              </p>
+            )}
+          </div>
+        </aside>
+
+        <main className="workspace-area">
+          {activeSection === 'script' && (
+            <ScriptWorkspace
+                text={text}
+                setText={setText}
+                isGenerating={isGenerating}
+                scriptStats={scriptStats}
+                naturalPacing={naturalPacing}
+                setNaturalPacing={setNaturalPacing}
+                basePacingMs={basePacingMs}
+                setBasePacingMs={setBasePacingMs}
+                handleGenerate={handleGenerate}
+            />
+          )}
+          {activeSection === 'voice' && (
+            <VoiceWorkspace
+                voice={voice}
+                setVoice={setVoice}
+                isGenerating={isGenerating}
+            />
+          )}
+          {activeSection === 'background' && (
+            <BackgroundWorkspace
+                bgFileName={bgFileName}
+                bgDuration={bgDuration}
+                bgAudioUrl={bgAudioUrl}
+                handleBgUpload={handleBgUpload}
+                handleBgRemove={handleBgRemove}
+            />
+          )}
+          {activeSection === 'mix' && (
+            <MixWorkspace
+                narrationVolume={narrationVolume}
+                setNarrationVolume={setNarrationVolume}
+                backgroundVolume={backgroundVolume}
+                setBackgroundVolume={setBackgroundVolume}
+                fadeInMs={fadeInMs}
+                setFadeInMs={setFadeInMs}
+                fadeOutMs={fadeOutMs}
+                setFadeOutMs={setFadeOutMs}
+                duckingEnabled={duckingEnabled}
+                setDuckingEnabled={setDuckingEnabled}
+            />
+          )}
+        </main>
       </div>
 
-      {!isReady && (
-        <button className="load-btn" onClick={handleLoadModel}>
-          Load Voice Engine
-        </button>
-      )}
-
-      {isReady && (
-        <div className="generator-panel">
-          <div className="mixer-panel" style={{ background: '#f5f5f5', padding: '15px', borderRadius: '8px', marginBottom: '20px' }}>
-            <h3>Background Audio & Mixing</h3>
-            <div style={{ marginBottom: '10px' }}>
-              <input
-                type="file"
-                accept="audio/wav, audio/mpeg, audio/aac, audio/ogg, audio/mp4"
-                id="bg-upload"
-                onChange={handleBgUpload}
-              />
-              {bgFileName && <span style={{ marginLeft: '10px', fontSize: '0.9em' }}>{bgFileName} ({bgDuration?.toFixed(1)}s)</span>}
-              {bgFileName && <button style={{ marginLeft: '10px' }} onClick={handleBgRemove}>Remove</button>}
-            </div>
-            {bgFileName && bgAudioUrl && (
-                <div style={{ marginBottom: '15px' }}>
-                    <p style={{ fontSize: '0.85em', margin: '0 0 5px 0' }}>Background Preview:</p>
-                    <audio controls src={bgAudioUrl} style={{ height: '30px' }} />
-                </div>
-            )}
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-              <div>
-                <label style={{ display: 'block' }}>Narration Volume: {Math.round(narrationVolume * 100)}%</label>
-                <input type="range" min="0" max="2" step="0.05" value={narrationVolume} onChange={e => setNarrationVolume(parseFloat(e.target.value))} />
-              </div>
-              <div>
-                <label style={{ display: 'block' }}>Background Volume: {Math.round(backgroundVolume * 100)}%</label>
-                <input type="range" min="0" max="1" step="0.01" value={backgroundVolume} onChange={e => setBackgroundVolume(parseFloat(e.target.value))} />
-              </div>
-              <div>
-                <label style={{ display: 'block' }}>Fade In (ms): {fadeInMs}</label>
-                <input type="range" min="0" max="10000" step="100" value={fadeInMs} onChange={e => setFadeInMs(parseInt(e.target.value))} />
-              </div>
-              <div>
-                <label style={{ display: 'block' }}>Fade Out (ms): {fadeOutMs}</label>
-                <input type="range" min="0" max="10000" step="100" value={fadeOutMs} onChange={e => setFadeOutMs(parseInt(e.target.value))} />
-              </div>
-              <div>
-                <label style={{ display: 'flex', alignItems: 'center' }}>
-                  <input type="checkbox" checked={duckingEnabled} onChange={e => setDuckingEnabled(e.target.checked)} style={{ marginRight: '5px' }} />
-                  Automatic Ducking
-                </label>
-              </div>
-            </div>
-          </div>
-
-          <div className="controls">
-            <label htmlFor="voice-select">Voice:</label>
-            <select
-              id="voice-select"
-              value={voice}
-              onChange={(e) => setVoice(e.target.value)}
-              disabled={isGenerating}
-            >
-              {Object.entries(VOICES).map(([key, info]) => (
-                <option key={key} value={key}>
-                  {info.name} ({info.gender}, {info.language})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <textarea
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            disabled={isGenerating}
-            rows={10}
-            placeholder="Paste your meditation or narration script here..."
-          />
-
-          <div className="script-stats" style={{ fontSize: '0.9em', color: '#555', margin: '10px 0' }}>
-            <strong>Script Stats:</strong> {scriptStats.wordCount} words, {scriptStats.speechBlocksCount} speech block{scriptStats.speechBlocksCount !== 1 && 's'}, {scriptStats.pauseDuration}s explicit pauses. Est. duration: {Math.round(scriptStats.estimatedDuration)}s.
-          </div>
-
-          <button
-            className="generate-btn"
-            onClick={handleGenerate}
-            disabled={isGenerating || !text.trim()}
-          >
-            {isGenerating ? 'Generating...' : 'Generate Speech'}
-          </button>
-        </div>
-      )}
-
-      {(audioUrl || narrationOnlyUrl) && (
-        <div className="audio-panel">
-          <h3>Final Mixed Audio</h3>
-          {audioUrl && (
-            <div style={{ marginBottom: '20px' }}>
-              <audio controls src={audioUrl} className="audio-player" />
-              {narrationDuration !== null && (
-                  <div style={{ fontSize: '0.9em', color: '#555', marginTop: '5px' }}>
-                    <strong>Final Track Duration:</strong> {narrationDuration.toFixed(1)}s
-                  </div>
-              )}
-              <div style={{ marginTop: '10px' }}>
-                <a href={audioUrl} download="mindfulsound-final-mix.wav" className="download-btn">
-                  Download Final Mix (WAV)
-                </a>
-              </div>
-            </div>
-          )}
-
-          {bgFileName && narrationOnlyUrl && (
-            <div style={{ marginTop: '20px', padding: '10px', borderTop: '1px solid #ddd' }}>
-              <h4>Narration Only (Preview)</h4>
-              <audio controls src={narrationOnlyUrl} style={{ width: '100%', height: '30px' }} />
-            </div>
-          )}
-        </div>
-      )}
+      <TransportBar
+          audioUrl={audioUrl}
+          narrationOnlyUrl={narrationOnlyUrl}
+          narrationDuration={narrationDuration}
+          bgFileName={bgFileName}
+      />
     </div>
   );
 }
