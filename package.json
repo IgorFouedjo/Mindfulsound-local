@@ -11,7 +11,9 @@
   },
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",
+    "idb": "^8.0.3",
     "kokoro-js": "^1.2.1",
+    "lamejs": "^1.2.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },

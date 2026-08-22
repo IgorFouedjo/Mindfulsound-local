@@ -12,6 +12,10 @@ import { VoiceWorkspace } from './components/VoiceWorkspace';
 import { BackgroundWorkspace } from './components/BackgroundWorkspace';
 import { MixWorkspace } from './components/MixWorkspace';
 import { TransportBar } from './components/TransportBar';
+import { ProjectWorkspace } from './components/ProjectWorkspace';
+import { MasterWorkspace } from './components/MasterWorkspace';
+import { ExportWorkspace } from './components/ExportWorkspace';
+import { masterAudio, type MasterStats } from './mixer';
 
 function encodeWAV(samples: Float32Array, sampleRate: number): Blob {
   const buffer = new ArrayBuffer(44 + samples.length * 2);
@@ -48,7 +52,7 @@ function encodeWAV(samples: Float32Array, sampleRate: number): Blob {
 }
 
 function App() {
-  const [activeSection, setActiveSection] = useState<WorkflowSection>('script');
+  const [activeSection, setActiveSection] = useState<WorkflowSection>('project');
 
   const [text, setText] = useState('');
   const [voice, setVoice] = useState(Object.keys(VOICES)[0]);
@@ -81,6 +85,19 @@ function App() {
   const [naturalPacing, setNaturalPacing] = useState(true);
   const [basePacingMs, setBasePacingMs] = useState(280);
 
+
+  // Mastering Settings
+  const [limiterEnabled, setLimiterEnabled] = useState(true);
+  const [limiterCeilingDb, setLimiterCeilingDb] = useState(-1.0);
+  const [masterStats, setMasterStats] = useState<MasterStats | null>(null);
+
+  // Export Settings
+  const [mp3Bitrate, setMp3Bitrate] = useState(192);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportStatus, setExportStatus] = useState('');
+
+  const mp3Worker = useRef<Worker | null>(null);
+
   const worker = useRef<Worker | null>(null);
 
   // Audio refs
@@ -111,7 +128,14 @@ function App() {
         };
 
         const mixedBuffer = mixAudio(mixOpts);
-        const wavBlob = encodeWAV(mixedBuffer, mixOpts.sampleRate);
+        const masterRes = masterAudio(mixedBuffer, {
+             limiterEnabled,
+             limiterCeilingDb,
+             sampleRate: mixOpts.sampleRate
+        });
+        setMasterStats(masterRes.stats);
+
+        const wavBlob = encodeWAV(masterRes.buffer, mixOpts.sampleRate);
 
         setAudioUrl(prev => {
           if (prev) URL.revokeObjectURL(prev);
@@ -123,9 +147,30 @@ function App() {
         setStatus(`Mix error: ${err.message}`);
       }
     }, 10);
-  }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs]);
+  }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs, limiterEnabled, limiterCeilingDb]);
 
   useEffect(() => {
+
+    mp3Worker.current = new Worker(new URL('./mp3-worker.ts', import.meta.url), {
+      type: 'module'
+    });
+    mp3Worker.current.onmessage = (e) => {
+      if (e.data.type === 'MP3_ENCODED') {
+          const blob = new Blob([e.data.payload.buffer], { type: 'audio/mp3' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'mindfulsound-final-master.mp3';
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 100);
+          setIsExporting(false);
+          setExportStatus('Export complete.');
+      } else if (e.data.type === 'ERROR') {
+          setIsExporting(false);
+          setExportStatus('Error: ' + e.data.payload);
+      }
+    };
+
     worker.current = new Worker(new URL('./worker.ts', import.meta.url), {
       type: 'module'
     });
@@ -179,6 +224,55 @@ function App() {
     };
   }, []);
 
+
+  const getCurrentState = () => ({
+      text, voice, naturalPacing, basePacingMs,
+      narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs,
+      limiterEnabled, limiterCeilingDb, mp3Bitrate
+  });
+
+  const onLoadState = (state: any) => {
+      if (state.text !== undefined) setText(state.text);
+      if (state.voice !== undefined) setVoice(state.voice);
+      if (state.naturalPacing !== undefined) setNaturalPacing(state.naturalPacing);
+      if (state.basePacingMs !== undefined) setBasePacingMs(state.basePacingMs);
+      if (state.narrationVolume !== undefined) setNarrationVolume(state.narrationVolume);
+      if (state.backgroundVolume !== undefined) setBackgroundVolume(state.backgroundVolume);
+      if (state.duckingEnabled !== undefined) setDuckingEnabled(state.duckingEnabled);
+      if (state.fadeInMs !== undefined) setFadeInMs(state.fadeInMs);
+      if (state.fadeOutMs !== undefined) setFadeOutMs(state.fadeOutMs);
+      if (state.limiterEnabled !== undefined) setLimiterEnabled(state.limiterEnabled);
+      if (state.limiterCeilingDb !== undefined) setLimiterCeilingDb(state.limiterCeilingDb);
+      if (state.mp3Bitrate !== undefined) setMp3Bitrate(state.mp3Bitrate);
+  };
+
+  const handleExportMp3 = () => {
+      if (!audioUrl || !narrationBufferRef.current) return;
+      setIsExporting(true);
+      setExportStatus('Sending audio to encoder...');
+
+      const mixOpts: MixOptions = {
+          narration: narrationBufferRef.current,
+          background: bgAudioBufferRef.current || new Float32Array(0),
+          sampleRate: narrationSampleRateRef.current,
+          narrationVolume, backgroundVolume, duckingEnabled,
+          duckingAttackMs: 10, duckingReleaseMs: 500, duckingReductionDb: 12,
+          fadeInMs, fadeOutMs
+      };
+
+      const mixedBuffer = mixAudio(mixOpts);
+      const masterRes = masterAudio(mixedBuffer, { limiterEnabled, limiterCeilingDb, sampleRate: mixOpts.sampleRate });
+
+      mp3Worker.current?.postMessage({
+          type: 'ENCODE_MP3',
+          payload: {
+              buffer: masterRes.buffer,
+              sampleRate: mixOpts.sampleRate,
+              kbps: mp3Bitrate
+          }
+      });
+  };
+
   const scriptStats = useMemo(() => {
     const blocks = parseScript(text, { naturalPacing, basePacingMs });
     return getScriptStats(blocks);
@@ -202,7 +296,7 @@ function App() {
     if (narrationBufferRef.current) {
         handleRemix();
     }
-  }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs, handleRemix, narrationOnlyUrl]);
+  }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs, limiterEnabled, limiterCeilingDb, handleRemix, narrationOnlyUrl]);
 
   const handleBgUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -305,6 +399,33 @@ function App() {
                 handleBgRemove={handleBgRemove}
             />
           )}
+
+          {activeSection === 'project' && (
+            <ProjectWorkspace
+                onLoadState={onLoadState}
+                getCurrentState={getCurrentState}
+            />
+          )}
+          {activeSection === 'master' && (
+            <MasterWorkspace
+                limiterEnabled={limiterEnabled}
+                setLimiterEnabled={setLimiterEnabled}
+                limiterCeilingDb={limiterCeilingDb}
+                setLimiterCeilingDb={setLimiterCeilingDb}
+                masterStats={masterStats}
+            />
+          )}
+          {activeSection === 'export' && (
+             <ExportWorkspace
+                mp3Bitrate={mp3Bitrate}
+                setMp3Bitrate={setMp3Bitrate}
+                handleExportMp3={handleExportMp3}
+                audioUrl={audioUrl}
+                isExporting={isExporting}
+                exportStatus={exportStatus}
+             />
+          )}
+
           {activeSection === 'mix' && (
             <MixWorkspace
                 narrationVolume={narrationVolume}
