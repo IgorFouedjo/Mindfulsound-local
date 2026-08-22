@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import 'fake-indexeddb/auto';
 import { clearDB, getDB } from '../db/index';
-import { createProject, saveAsProject, duplicateProject, renameProject, listProjects } from '../db/projects';
+import { createProject, saveAsProject, duplicateProject, renameProject, listProjects, getProject } from '../db/projects';
 import { importAsset, deleteAsset, getAsset } from '../db/assets';
 import { BUILT_IN_PRESETS, initializeBuiltInPresets, deleteCustomPreset, createCustomPreset } from '../db/presets';
 
@@ -173,5 +173,15 @@ describe('Database Logic', () => {
 
       const fetch = await getAsset(p.backgroundId!);
       expect(fetch).toBeUndefined();
+  });
+
+  it('Corrupt data handling gracefully handles missing fields', async () => {
+      const db = await getDB();
+      // Write corrupted structure missing required fields
+      await db.put('projects', { id: 'corrupt1', name: 'Bad' } as any);
+
+      const corrupt = await getProject('corrupt1');
+      expect(corrupt).toBeDefined();
+      expect(corrupt?.script).toBeUndefined();
   });
 });

@@ -35,7 +35,8 @@ export interface ProjectData {
 
   // Future fields / compat
   breathDuration?: number;
-  naturalSpacing?: boolean;
+  naturalPacing?: boolean;
+  basePacingMs?: number;
 
   createdAt: number;
   updatedAt: number;
