@@ -10,7 +10,9 @@ export interface PauseBlock {
 
 export type ScriptBlock = SpeechBlock | PauseBlock;
 
-export function parseScript(script: string): ScriptBlock[] {
+export interface ParseOptions { naturalPacing?: boolean; basePacingMs?: number; }
+
+export function parseScript(script: string, _options?: ParseOptions): ScriptBlock[] {
   const blocks: ScriptBlock[] = [];
   const regex = /(\[pause\s+[\d.]+\]|\[long pause\s+[\d.]+\]|\[breath\])/gi;
   const parts = script.split(regex);

@@ -255,9 +255,9 @@ function App() {
   }, []);
 
   const scriptStats = useMemo(() => {
-    const blocks = parseScript(text); // parseScript ignores pacing for stats in this version
+    const blocks = parseScript(text, { naturalPacing, basePacingMs });
     return getScriptStats(blocks);
-  }, [text]);
+  }, [text, naturalPacing, basePacingMs]);
 
   const handleGenerate = () => {
     if (!text.trim()) return;
@@ -402,17 +402,7 @@ function App() {
       if (!newName) return;
       const p = projects.find(x => x.id === currentProjectId);
       if (p) {
-          const currentP = {
-              ...p,
-              name: newName,
-              script: text,
-              voice,
-              narrationVolume,
-              backgroundVolume,
-              duckingEnabled,
-              fadeInMs,
-              fadeOutMs,
-          };
+          const currentP = { ...p, name: newName, script: text, voice, narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs, naturalPacing, basePacingMs, presetId: currentPresetId, backgroundId: currentBackgroundId };
           const savedP = await saveAsProject(currentP, newName);
           setProjects([...projects, savedP]);
           loadProjectIntoState(savedP);
@@ -423,17 +413,7 @@ function App() {
       if (!currentProjectId) return;
       const p = projects.find(x => x.id === currentProjectId);
       if (p) {
-          const currentP = {
-              ...p,
-              name: projectName,
-              script: text,
-              voice,
-              narrationVolume,
-              backgroundVolume,
-              duckingEnabled,
-              fadeInMs,
-              fadeOutMs,
-          };
+          const currentP = { ...p, name: projectName, script: text, voice, narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs, naturalPacing, basePacingMs, presetId: currentPresetId, backgroundId: currentBackgroundId };
           const dup = await duplicateProject(currentP);
           setProjects([...projects, dup]);
           loadProjectIntoState(dup);
