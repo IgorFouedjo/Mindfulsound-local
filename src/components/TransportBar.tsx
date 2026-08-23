@@ -39,9 +39,37 @@ export function TransportBar({
 
             <div className="transport-actions">
                 {audioUrl && (
-                    <a href={audioUrl} download="mindfulsound-final-mix.wav" className="btn-primary">
+                    <button onClick={async () => {
+                        try {
+                            const { save } = await import('@tauri-apps/plugin-dialog');
+                            const { writeFile } = await import('@tauri-apps/plugin-fs');
+
+                            const filePath = await save({
+                                filters: [{
+                                    name: 'WAV Audio',
+                                    extensions: ['wav']
+                                }],
+                                defaultPath: 'mindfulsound-final-mix.wav'
+                            });
+
+                            if (filePath) {
+                                const response = await fetch(audioUrl);
+                                const blob = await response.blob();
+                                const buffer = await blob.arrayBuffer();
+                                await writeFile(filePath, new Uint8Array(buffer));
+                            }
+                        } catch {
+                            // Fallback to browser download behavior
+                            const a = document.createElement('a');
+                            a.href = audioUrl;
+                            a.download = 'mindfulsound-final-mix.wav';
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                        }
+                    }} className="btn-primary">
                         Download Final Mix
-                    </a>
+                    </button>
                 )}
             </div>
         </div>
