@@ -45,6 +45,36 @@ npm run build
 
 This will generate a `dist` directory with production-ready static files.
 
+## Desktop Application (Tauri 2)
+
+MindfulSound Local can also be run as a native Windows desktop application via Tauri 2.
+
+To run the application in a local Tauri development window:
+
+```bash
+pnpm tauri dev
+```
+
+To build the standalone NSIS installer for Windows:
+
+```bash
+pnpm tauri build
+```
+
+### Windows Manual Validation Checklist
+
+If building on a Windows machine, manually verify the following:
+- [ ] Tauri standalone window launches successfully.
+- [ ] Kokoro voice generation successfully completes.
+- [ ] A second generation correctly uses the cached model (faster startup).
+- [ ] Offline generation is functional after model is initially cached.
+- [ ] Application state/project persistence survives application restarts and updates.
+- [ ] Background audio can be imported correctly.
+- [ ] Final mix can be exported as WAV/MP3 properly via the native save dialog.
+- [ ] Desktop shortcut correctly launches the application without browsers/PowerShell.
+- [ ] Start Menu entry is created during installation.
+- [ ] NSIS installer runs correctly, upgrades preserving project data, and uninstalls cleanly.
+
 ## Testing
 
 You can use the built-in lint script to test for code issues:
