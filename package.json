@@ -7,15 +7,21 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
   },
   "dependencies": {
     "@huggingface/transformers": "^4.2.0",
+    "@tauri-apps/api": "~2.0.0-rc.0",
+    "@tauri-apps/plugin-dialog": "~2.0.0-rc.0",
+    "@tauri-apps/plugin-fs": "~2.0.0-rc.0",
     "kokoro-js": "^1.2.1",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "~2.0.0-rc.0",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.17",
     "@types/react-dom": "^19.2.3",

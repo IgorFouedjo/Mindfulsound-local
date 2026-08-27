@@ -52,3 +52,40 @@ You can use the built-in lint script to test for code issues:
 ```bash
 npm run lint
 ```
+
+## Desktop Build (Windows)
+
+We use Tauri 2 to package MindfulSound Local into a standalone Windows desktop app using the NSIS installer.
+
+### Exact Windows-local build steps
+
+1. Ensure you have Rust and Node.js installed, along with Windows build tools (Visual Studio C++ Build Tools).
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+3. Run the development environment to test desktop integration:
+   ```bash
+   npm run tauri:dev
+   ```
+4. Build the production NSIS installer:
+   ```bash
+   npm run tauri:build
+   ```
+5. The final `.exe` installer will be output in `src-tauri/target/release/bundle/nsis/`.
+
+### Windows Manual Validation Checklist
+
+After building the desktop application, verify the following manually on a Windows machine:
+- [ ] Tauri standalone window launches correctly.
+- [ ] Kokoro voice generation completes successfully.
+- [ ] The Kokoro model loads efficiently from cache on a second run.
+- [ ] Voice generation works while offline (after model cache).
+- [ ] Projects and configurations persist across app restarts (IndexedDB persistence).
+- [ ] Background audio files can be successfully imported.
+- [ ] Generated audio can be exported to WAV.
+- [ ] Generated audio can be exported to MP3.
+- [ ] The desktop shortcut launches the application properly (without browser/PowerShell).
+- [ ] The Start Menu entry is created correctly.
+- [ ] The NSIS installer successfully upgrades the application while preserving IndexedDB projects.
+- [ ] Application uninstalls cleanly via standard Windows settings.
