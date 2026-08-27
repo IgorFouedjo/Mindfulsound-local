@@ -1,5 +1,8 @@
 
 
+import { save } from '@tauri-apps/plugin-dialog';
+import { writeFile } from '@tauri-apps/plugin-fs';
+
 export function TransportBar({
         audioUrl,
     narrationOnlyUrl,
@@ -39,9 +42,35 @@ export function TransportBar({
 
             <div className="transport-actions">
                 {audioUrl && (
-                    <a href={audioUrl} download="mindfulsound-final-mix.wav" className="btn-primary">
+                    <button
+                        onClick={async () => {
+                            if ('__TAURI_INTERNALS__' in window) {
+                                try {
+                                    const filePath = await save({
+                                        filters: [{ name: 'Audio', extensions: ['wav'] }],
+                                        defaultPath: 'mindfulsound-final-mix.wav',
+                                    });
+                                    if (filePath) {
+                                        const response = await fetch(audioUrl);
+                                        const buffer = await response.arrayBuffer();
+                                        await writeFile(filePath, new Uint8Array(buffer));
+                                    }
+                                } catch (error) {
+                                    console.error('Failed to save file via Tauri:', error);
+                                }
+                            } else {
+                                const a = document.createElement('a');
+                                a.href = audioUrl;
+                                a.download = "mindfulsound-final-mix.wav";
+                                document.body.appendChild(a);
+                                a.click();
+                                document.body.removeChild(a);
+                            }
+                        }}
+                        className="btn-primary"
+                    >
                         Download Final Mix
-                    </a>
+                    </button>
                 )}
             </div>
         </div>
