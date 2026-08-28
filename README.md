@@ -52,3 +52,13 @@ You can use the built-in lint script to test for code issues:
 ```bash
 npm run lint
 ```
+
+## Production Validation Checklist (Target: Windows Tauri Desktop Build)
+
+When creating native builds for the Tauri platform on Windows, verify these critical functions manually:
+
+- [ ] **Native Dialogs:** Verify that clicking download buttons launches the Tauri native file dialogs rather than standard browser downloads.
+- [ ] **IndexedDB Persistence:** Save a project, close the app completely, reopen it, and ensure the project data successfully persists and is loadable.
+- [ ] **Offline Execution:** Completely disconnect the machine from the internet and verify speech can still be generated locally.
+- [ ] **Audio Export Fidelity:** Export a Master MP3, inspect it with external audio tools (like Audacity or ffmpeg), and ensure bitrate matches the selection and no NaN/Infinity clipping corruption occurred.
+- [ ] **Local Path Resolving:** Check that background audio files load correctly from local disk directories via standard selection without CORS or filesystem capability errors.
