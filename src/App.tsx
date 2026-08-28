@@ -7,6 +7,10 @@ import { parseScript, getScriptStats } from './parser';
 // Components
 import { Header } from './components/Header';
 import { WorkflowNav, type WorkflowSection } from "./components/WorkflowNav";
+import { ProjectWorkspace } from "./components/ProjectWorkspace";
+import { MasterWorkspace } from "./components/MasterWorkspace";
+import { ExportWorkspace } from "./components/ExportWorkspace";
+import { masterAudio, type MasterStats } from "./mixer";
 import { ScriptWorkspace } from './components/ScriptWorkspace';
 import { VoiceWorkspace } from './components/VoiceWorkspace';
 import { BackgroundWorkspace } from './components/BackgroundWorkspace';
@@ -62,6 +66,15 @@ function App() {
   const [narrationOnlyUrl, setNarrationOnlyUrl] = useState<string | null>(null);
   const [narrationDuration, setNarrationDuration] = useState<number | null>(null);
 
+  const [masteringLimiterEnabled, setMasteringLimiterEnabled] = useState(true);
+  const [masteringLimiterCeilingDb, setMasteringLimiterCeilingDb] = useState(-1.0);
+  const [masterStats, setMasterStats] = useState<MasterStats | null>(null);
+  const [mp3Bitrate, setMp3Bitrate] = useState(192);
+  const [encodedMp3Url, setEncodedMp3Url] = useState<string | null>(null);
+  const [isEncoding, setIsEncoding] = useState(false);
+  const masteredBufferRef = useRef<Float32Array | null>(null);
+  const mp3Worker = useRef<Worker | null>(null);
+
   const [device, setDevice] = useState('');
   const [dtype, setDtype] = useState('');
 
@@ -111,8 +124,13 @@ function App() {
         };
 
         const mixedBuffer = mixAudio(mixOpts);
-        const wavBlob = encodeWAV(mixedBuffer, mixOpts.sampleRate);
 
+        // Pass mixed buffer directly to mastering
+        const masterRes = masterAudio(mixedBuffer, mixOpts.sampleRate, masteringLimiterEnabled, masteringLimiterCeilingDb);
+        masteredBufferRef.current = masterRes.masteredBuffer;
+        setMasterStats(masterRes.stats);
+
+        const wavBlob = encodeWAV(masterRes.masteredBuffer, mixOpts.sampleRate);
         setAudioUrl(prev => {
           if (prev) URL.revokeObjectURL(prev);
           return URL.createObjectURL(wavBlob);
@@ -123,9 +141,20 @@ function App() {
         setStatus(`Mix error: ${err.message}`);
       }
     }, 10);
-  }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs]);
+  }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs, masteringLimiterEnabled, masteringLimiterCeilingDb]);
 
   useEffect(() => {
+    mp3Worker.current = new Worker(new URL('./mp3Worker.ts', import.meta.url), { type: 'module' });
+    mp3Worker.current.onmessage = (e) => {
+        if (e.data.type === 'ENCODE_COMPLETE') {
+            setEncodedMp3Url(prev => {
+                if (prev) URL.revokeObjectURL(prev);
+                return URL.createObjectURL(e.data.payload.blob);
+            });
+            setIsEncoding(false);
+        }
+    };
+
     worker.current = new Worker(new URL('./worker.ts', import.meta.url), {
       type: 'module'
     });
@@ -176,8 +205,23 @@ function App() {
 
     return () => {
       worker.current?.terminate();
+      mp3Worker.current?.terminate();
     };
   }, []);
+
+  useEffect(() => {
+    if (masteredBufferRef.current && mp3Worker.current) {
+        setIsEncoding(true);
+        mp3Worker.current.postMessage({
+            type: 'ENCODE_MP3',
+            payload: {
+                buffer: masteredBufferRef.current,
+                sampleRate: narrationSampleRateRef.current,
+                bitrate: mp3Bitrate
+            }
+        });
+    }
+  }, [masterStats, mp3Bitrate]); // masterStats changes whenever mastering completes
 
   const scriptStats = useMemo(() => {
     const blocks = parseScript(text, { naturalPacing, basePacingMs });
@@ -245,6 +289,45 @@ function App() {
     }
   };
 
+  const onLoadProject = (proj: any) => {
+      setText(proj.text || '');
+      setVoice(proj.voice || Object.keys(VOICES)[0]);
+      setNaturalPacing(proj.naturalPacing ?? true);
+      setBasePacingMs(proj.basePacingMs ?? 280);
+      setNarrationVolume(proj.narrationVolume ?? 1.0);
+      setBackgroundVolume(proj.backgroundVolume ?? 0.3);
+      setDuckingEnabled(proj.duckingEnabled ?? true);
+      setFadeInMs(proj.fadeInMs ?? 2000);
+      setFadeOutMs(proj.fadeOutMs ?? 4000);
+      setMasteringLimiterEnabled(proj.limiterEnabled ?? true);
+      setMasteringLimiterCeilingDb(proj.limiterCeilingDb ?? -1.0);
+      setMp3Bitrate(proj.mp3Bitrate ?? 192);
+
+      // Clear audio on load
+      setAudioUrl(null);
+      setNarrationOnlyUrl(null);
+      setNarrationDuration(null);
+      setEncodedMp3Url(null);
+      setMasterStats(null);
+      narrationBufferRef.current = null;
+      masteredBufferRef.current = null;
+
+      setBgFileName(proj.bgFileName || null);
+      if (!proj.bgFileName) {
+          handleBgRemove();
+      } else {
+          // Keep the name, but we can't load the actual file blob due to browser security.
+          // Clear current buffer so we don't play the wrong track.
+          bgAudioBufferRef.current = null;
+          setBgDuration(proj.bgDuration || null);
+          setBgAudioUrl(prev => {
+              if (prev) URL.revokeObjectURL(prev);
+              return null;
+          });
+      }
+      setActiveSection('script');
+  };
+
   const handleBgRemove = () => {
       setBgFileName(null);
       setBgDuration(null);
@@ -305,6 +388,19 @@ function App() {
                 handleBgRemove={handleBgRemove}
             />
           )}
+          {activeSection === 'project' && (
+            <ProjectWorkspace
+                currentProjectState={{
+                    text, voice, naturalPacing, basePacingMs,
+                    bgFileName, bgDuration,
+                    narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs,
+                    limiterEnabled: masteringLimiterEnabled,
+                    limiterCeilingDb: masteringLimiterCeilingDb,
+                    mp3Bitrate
+                }}
+                onLoadProject={onLoadProject}
+            />
+          )}
           {activeSection === 'mix' && (
             <MixWorkspace
                 narrationVolume={narrationVolume}
@@ -317,6 +413,24 @@ function App() {
                 setFadeOutMs={setFadeOutMs}
                 duckingEnabled={duckingEnabled}
                 setDuckingEnabled={setDuckingEnabled}
+            />
+          )}
+          {activeSection === 'master' && (
+            <MasterWorkspace
+                limiterEnabled={masteringLimiterEnabled}
+                setLimiterEnabled={setMasteringLimiterEnabled}
+                limiterCeilingDb={masteringLimiterCeilingDb}
+                setLimiterCeilingDb={setMasteringLimiterCeilingDb}
+                masterStats={masterStats}
+            />
+          )}
+          {activeSection === 'export' && (
+            <ExportWorkspace
+                audioUrl={audioUrl}
+                encodedMp3Url={encodedMp3Url}
+                mp3Bitrate={mp3Bitrate}
+                setMp3Bitrate={setMp3Bitrate}
+                isEncoding={isEncoding}
             />
           )}
         </main>

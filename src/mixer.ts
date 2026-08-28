@@ -149,3 +149,101 @@ export function mixAudio(options: MixOptions): Float32Array {
 
     return out;
 }
+
+export interface MasterStats {
+    durationSec: number;
+    peakLinear: number;
+    peakDbFs: number;
+    clippingWarning: boolean;
+    limiterStatus: string;
+}
+
+export interface MasterResult {
+    masteredBuffer: Float32Array;
+    stats: MasterStats;
+}
+
+export function masterAudio(
+    mixBuffer: Float32Array,
+    sampleRate: number,
+    limiterEnabled: boolean,
+    limiterCeilingDb: number
+): MasterResult {
+    let peak = 0;
+
+    // First pass: find actual peak and handle NaN/Infinity
+    const cleanBuffer = new Float32Array(mixBuffer.length);
+    for (let i = 0; i < mixBuffer.length; i++) {
+        let sample = mixBuffer[i];
+        if (!isFinite(sample)) {
+            sample = 0; // Prevent NaN/Infinity
+        }
+        cleanBuffer[i] = sample;
+        const absSample = Math.abs(sample);
+        if (absSample > peak) {
+            peak = absSample;
+        }
+    }
+
+    let outBuffer = cleanBuffer;
+    let finalPeak = peak;
+    let limiterStatus = "Off";
+
+    const ceilingLinear = Math.pow(10, limiterCeilingDb / 20);
+
+    if (limiterEnabled) {
+        if (peak > ceilingLinear) {
+            limiterStatus = "Active";
+            outBuffer = new Float32Array(cleanBuffer.length);
+
+            // Soft-clipping/limiting logic
+            // We use a simple ratio to scale down everything above a threshold,
+            // but a basic soft clipper will round off the peaks.
+            // For a transparent limiter, we can use a simple smooth curve for values above the threshold.
+            // Actually, a simpler approach that "operates only on final master, avoid unnecessary modification below ceiling"
+            // is to just scale the whole signal or just clip softly.
+            // "transparent soft-limiter (default -1.0 dBFS ceiling) that operates only on the final output, carefully avoiding unnecessary modification below the ceiling and preventing NaN/Infinity values."
+
+            const threshold = ceilingLinear * 0.8;
+            const headRoom = ceilingLinear - threshold;
+            let maxOut = 0;
+
+            for (let i = 0; i < cleanBuffer.length; i++) {
+                const sample = cleanBuffer[i];
+                const absSample = Math.abs(sample);
+                let outSample = sample;
+
+                if (absSample > threshold) {
+                    const over = absSample - threshold;
+                    // Fixed transparent soft clip: mapping the excess 'over' cleanly into 'headRoom'
+                    // Math.tanh(over / headRoom) asymptotes to 1.
+                    // So compressedOver asymptotes to headRoom.
+                    // This ensures outSample asymptotes to threshold + headRoom = ceilingLinear.
+                    const compressedOver = headRoom * Math.tanh(over / headRoom);
+                    outSample = Math.sign(sample) * (threshold + compressedOver);
+                }
+
+                outBuffer[i] = outSample;
+                if (Math.abs(outSample) > maxOut) {
+                    maxOut = Math.abs(outSample);
+                }
+            }
+            finalPeak = maxOut;
+        } else {
+            limiterStatus = "Inactive (Below Ceiling)";
+        }
+    }
+
+    const peakDbFs = finalPeak === 0 ? -Infinity : 20 * Math.log10(finalPeak);
+
+    return {
+        masteredBuffer: outBuffer,
+        stats: {
+            durationSec: outBuffer.length / sampleRate,
+            peakLinear: finalPeak,
+            peakDbFs: peakDbFs,
+            clippingWarning: finalPeak >= 1.0,
+            limiterStatus: limiterStatus
+        }
+    };
+}
