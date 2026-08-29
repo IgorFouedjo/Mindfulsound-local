@@ -3,6 +3,10 @@ import './App.css';
 import { VOICES } from "./voices";
 import { mixAudio, type MixOptions } from "./mixer";
 import { parseScript, getScriptStats } from './parser';
+import { processNarration } from './audioEffects';
+import { type AppSegment } from './types';
+import { reconcileSegments } from './utils';
+
 
 // Components
 import { Header } from './components/Header';
@@ -65,6 +69,16 @@ function App() {
   const [device, setDevice] = useState('');
   const [dtype, setDtype] = useState('');
 
+  // Segments and style state
+  const [segments, setSegments] = useState<AppSegment[]>([]);
+  const [speed, setSpeed] = useState(1.0);
+  const [warmth, setWarmth] = useState(0);
+  const [presence, setPresence] = useState(0);
+  const [lowCut, setLowCut] = useState(false);
+  const [bypassProcessing, setBypassProcessing] = useState(false);
+
+  const [activeProfileId, setActiveProfileId] = useState<string>('neutral');
+
   // Background audio state
   const [bgFileName, setBgFileName] = useState<string | null>(null);
   const [bgDuration, setBgDuration] = useState<number | null>(null);
@@ -88,6 +102,76 @@ function App() {
   const bgAudioBufferRef = useRef<Float32Array | null>(null);
   const narrationSampleRateRef = useRef<number>(24000);
   const bgAudioContext = useRef<AudioContext | null>(null);
+
+  // Re-assemble segments and process
+  const assembleNarration = useCallback(async () => {
+    const hasErrors = segments.some(s => s.status === 'error');
+    if (hasErrors) {
+      setIsGenerating(false);
+      return;
+    }
+
+    const readySegments = segments.filter(s => s.status === 'ready' || s.type === 'pause');
+    if (readySegments.length !== segments.length || segments.length === 0) {
+      return; // Still generating or empty
+    }
+
+    setStatus('Assembling narration...');
+    let totalLength = 0;
+    const sampleRate = readySegments.find(s => s.sampleRate)?.sampleRate || 24000;
+
+    for (const seg of readySegments) {
+      if (seg.type === 'speech' && seg.audioBuffer) {
+        totalLength += seg.audioBuffer.length;
+      } else if (seg.type === 'pause' && seg.duration) {
+        totalLength += Math.floor(seg.duration * sampleRate);
+      }
+    }
+
+    const combinedBuffer = new Float32Array(totalLength);
+    let offset = 0;
+    for (const seg of readySegments) {
+      if (seg.type === 'speech' && seg.audioBuffer) {
+        combinedBuffer.set(seg.audioBuffer, offset);
+        offset += seg.audioBuffer.length;
+      } else if (seg.type === 'pause' && seg.duration) {
+        const numSamples = Math.floor(seg.duration * sampleRate);
+        const silenceChunk = new Float32Array(numSamples); // 0s
+        combinedBuffer.set(silenceChunk, offset);
+        offset += silenceChunk.length;
+      }
+    }
+
+    try {
+      const processedBuffer = await processNarration(combinedBuffer, sampleRate, {
+        warmth, presence, lowCut, bypass: bypassProcessing
+      });
+
+      narrationBufferRef.current = processedBuffer;
+      narrationSampleRateRef.current = sampleRate;
+
+      const wavBlob = encodeWAV(processedBuffer, sampleRate);
+      setNarrationOnlyUrl(prev => {
+         if (prev) URL.revokeObjectURL(prev);
+         return URL.createObjectURL(wavBlob);
+      });
+      setNarrationDuration(processedBuffer.length / sampleRate);
+
+      setStatus('Speech assembled and processed.');
+      setIsGenerating(false);
+      // We don't trigger remix here, we'll let an effect do it when narrationOnlyUrl changes
+    } catch (err: any) {
+      setStatus(`Processing error: ${err.message}`);
+      setIsGenerating(false);
+    }
+  }, [segments, warmth, presence, lowCut, bypassProcessing]);
+
+  useEffect(() => {
+    // If segments change, check if we need to reassemble
+    if (segments.length > 0 && segments.every(s => s.status === 'ready' || s.type === 'pause')) {
+      assembleNarration();
+    }
+  }, [segments, assembleNarration]);
 
   const handleRemix = useCallback(() => {
     if (!narrationBufferRef.current) return;
@@ -147,18 +231,23 @@ function App() {
           setStatus('Voice Engine Ready');
           break;
         case 'GENERATED':
-          narrationBufferRef.current = payload.buffer;
-          narrationSampleRateRef.current = payload.sampleRate;
-
-          const wavBlob = encodeWAV(payload.buffer, payload.sampleRate);
-          setNarrationOnlyUrl(prev => {
-             if (prev) URL.revokeObjectURL(prev);
-             return URL.createObjectURL(wavBlob);
-          });
-          setNarrationDuration(payload.buffer.length / payload.sampleRate);
-
-          setIsGenerating(false);
-          setStatus('Speech generated successfully.');
+          // Legacy support if needed, mostly bypass now
+          break;
+        case 'SEGMENT_GENERATED':
+          setSegments(prev => prev.map(s => {
+            if (s.id === payload.id) {
+               return { ...s, status: 'ready', audioBuffer: payload.buffer, sampleRate: payload.sampleRate };
+            }
+            return s;
+          }));
+          break;
+        case 'SEGMENT_ERROR':
+          setSegments(prev => prev.map(s => {
+            if (s.id === payload.id) {
+               return { ...s, status: 'error', error: payload.error };
+            }
+            return s;
+          }));
           break;
         case 'ERROR':
           setStatus(`Error: ${payload}`);
@@ -184,18 +273,49 @@ function App() {
     return getScriptStats(blocks);
   }, [text, naturalPacing, basePacingMs]);
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     if (!text.trim()) return;
 
     setIsGenerating(true);
     setAudioUrl(null);
     setNarrationOnlyUrl(null);
-    setStatus('Requesting generation...');
+    setStatus('Reconciling segments...');
 
-    worker.current?.postMessage({
-      type: 'GENERATE',
-      payload: { text, voice, naturalPacing, basePacingMs }
+    const blocks = parseScript(text, { naturalPacing, basePacingMs });
+    const newSegments = await reconcileSegments(blocks, segments, voice, speed);
+
+    setSegments(newSegments);
+
+    let needsGeneration = false;
+
+    newSegments.forEach(seg => {
+       if (seg.type === 'speech' && seg.status === 'pending') {
+           needsGeneration = true;
+           setSegments(prev => prev.map(s => s.id === seg.id ? { ...s, status: 'generating' } : s));
+           worker.current?.postMessage({
+               type: 'GENERATE_SEGMENT',
+               payload: { id: seg.id, text: seg.text, voice, speed }
+           });
+       }
     });
+
+    if (!needsGeneration) {
+        // If all are ready, we trigger assemble directly since useEffect might not catch it if segments didn't change identity
+        assembleNarration();
+    }
+  };
+
+  const handleRegenerateSegment = async (id: string) => {
+      const segment = segments.find(s => s.id === id);
+      if (!segment || segment.type !== 'speech') return;
+
+      setIsGenerating(true);
+      setSegments(prev => prev.map(s => s.id === id ? { ...s, status: 'generating' } : s));
+
+      worker.current?.postMessage({
+          type: 'GENERATE_SEGMENT',
+          payload: { id: segment.id, text: segment.text, voice, speed }
+      });
   };
 
   useEffect(() => {
@@ -287,6 +407,8 @@ function App() {
                 basePacingMs={basePacingMs}
                 setBasePacingMs={setBasePacingMs}
                 handleGenerate={handleGenerate}
+                segments={segments}
+                onRegenerateSegment={handleRegenerateSegment}
             />
           )}
           {activeSection === 'voice' && (
@@ -294,6 +416,20 @@ function App() {
                 voice={voice}
                 setVoice={setVoice}
                 isGenerating={isGenerating}
+                speed={speed}
+                setSpeed={setSpeed}
+                warmth={warmth}
+                setWarmth={setWarmth}
+                presence={presence}
+                setPresence={setPresence}
+                lowCut={lowCut}
+                setLowCut={setLowCut}
+                bypassProcessing={bypassProcessing}
+                setBypassProcessing={setBypassProcessing}
+                activeProfileId={activeProfileId}
+                setActiveProfileId={setActiveProfileId}
+                basePacingMs={basePacingMs}
+                setBasePacingMs={setBasePacingMs}
             />
           )}
           {activeSection === 'background' && (

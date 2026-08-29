@@ -81,6 +81,33 @@ self.addEventListener('message', async (e: MessageEvent) => {
       }
 
       self.postMessage({ type: 'GENERATED', payload: { buffer: combinedBuffer, sampleRate: commonSampleRate } });
+    } else if (type === 'GENERATE_SEGMENT') {
+      if (!tts) {
+        throw new Error('Model is not loaded yet.');
+      }
+
+      const { id, text, voice, speed = 1.0 } = payload;
+
+      try {
+        const audio = await tts.generate(text, { voice, speed });
+        if (audio.audio && audio.sampling_rate) {
+          self.postMessage({
+            type: 'SEGMENT_GENERATED',
+            payload: {
+              id,
+              buffer: audio.audio,
+              sampleRate: audio.sampling_rate
+            }
+          });
+        } else {
+          throw new Error('Unexpected audio format from KokoroTTS');
+        }
+      } catch (err: any) {
+        self.postMessage({
+          type: 'SEGMENT_ERROR',
+          payload: { id, error: err.message || err.toString() }
+        });
+      }
     } else if (type === 'GET_VOICES') {
       // The VOICES object is exported by kokoro-js, we can also import it in the main thread
       // but for now we'll just let the main thread do it if possible, or send it from here
