@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import './App.css';
 import { VOICES } from "./voices";
-import { mixAudio, type MixOptions } from "./mixer";
+import { mixAudio, masterAudio, type MixOptions, type MasterMeter } from "./mixer";
 import { parseScript, getScriptStats } from './parser';
 
 // Components
@@ -11,6 +11,8 @@ import { ScriptWorkspace } from './components/ScriptWorkspace';
 import { VoiceWorkspace } from './components/VoiceWorkspace';
 import { BackgroundWorkspace } from './components/BackgroundWorkspace';
 import { MixWorkspace } from './components/MixWorkspace';
+import { MasterWorkspace } from './components/MasterWorkspace';
+import { ExportWorkspace } from './components/ExportWorkspace';
 import { TransportBar } from './components/TransportBar';
 
 function encodeWAV(samples: Float32Array, sampleRate: number): Blob {
@@ -62,6 +64,8 @@ function App() {
   const [narrationOnlyUrl, setNarrationOnlyUrl] = useState<string | null>(null);
   const [narrationDuration, setNarrationDuration] = useState<number | null>(null);
 
+  const [mp3Url, setMp3Url] = useState<string | null>(null);
+
   const [device, setDevice] = useState('');
   const [dtype, setDtype] = useState('');
 
@@ -76,18 +80,77 @@ function App() {
   const [duckingEnabled, setDuckingEnabled] = useState(true);
   const [fadeInMs, setFadeInMs] = useState(2000);
   const [fadeOutMs, setFadeOutMs] = useState(4000);
+  const [limiterEnabled, setLimiterEnabled] = useState(true);
+  const [mp3Bitrate, setMp3Bitrate] = useState(192);
 
   // Parser Settings
   const [naturalPacing, setNaturalPacing] = useState(true);
   const [basePacingMs, setBasePacingMs] = useState(280);
 
+  const [masterMeter, setMasterMeter] = useState<MasterMeter | null>(null);
+
   const worker = useRef<Worker | null>(null);
+  const mp3WorkerRef = useRef<Worker | null>(null);
 
   // Audio refs
   const narrationBufferRef = useRef<Float32Array | null>(null);
   const bgAudioBufferRef = useRef<Float32Array | null>(null);
+  const mixedBufferRef = useRef<Float32Array | null>(null);
+  const masteredBufferRef = useRef<Float32Array | null>(null);
   const narrationSampleRateRef = useRef<number>(24000);
   const bgAudioContext = useRef<AudioContext | null>(null);
+
+  const mp3BitrateRef = useRef(mp3Bitrate);
+
+  useEffect(() => {
+      mp3BitrateRef.current = mp3Bitrate;
+  }, [mp3Bitrate]);
+
+  const triggerMp3Encode = useCallback(() => {
+      if (!masteredBufferRef.current || !mp3WorkerRef.current) return;
+      setStatus('Encoding MP3...');
+      mp3WorkerRef.current.postMessage({
+          type: 'ENCODE_MP3',
+          payload: {
+              buffer: masteredBufferRef.current,
+              sampleRate: narrationSampleRateRef.current,
+              bitrate: mp3BitrateRef.current
+          }
+      });
+  }, []); // Remove mp3Bitrate to break dependency cascade
+
+  const handleRemaster = useCallback(() => {
+      if (!mixedBufferRef.current) return;
+      try {
+          const { mastered, meter } = masterAudio({
+              mixed: mixedBufferRef.current,
+              sampleRate: narrationSampleRateRef.current,
+              limiterEnabled,
+              limiterCeilingDb: -1.0
+          });
+          masteredBufferRef.current = mastered;
+          setMasterMeter(meter);
+
+          const wavBlob = encodeWAV(mastered, narrationSampleRateRef.current);
+          setAudioUrl(prev => {
+            if (prev) URL.revokeObjectURL(prev);
+            return URL.createObjectURL(wavBlob);
+          });
+
+          setStatus('Encoding MP3...');
+          mp3WorkerRef.current?.postMessage({
+             type: 'ENCODE_MP3',
+             payload: {
+                 buffer: mastered,
+                 sampleRate: narrationSampleRateRef.current,
+                 bitrate: mp3BitrateRef.current
+             }
+          });
+
+      } catch (err: any) {
+          setStatus(`Master error: ${err.message}`);
+      }
+  }, [limiterEnabled]); // Remove mp3Bitrate to break dependency cascade
 
   const handleRemix = useCallback(() => {
     if (!narrationBufferRef.current) return;
@@ -110,25 +173,49 @@ function App() {
           fadeOutMs
         };
 
-        const mixedBuffer = mixAudio(mixOpts);
-        const wavBlob = encodeWAV(mixedBuffer, mixOpts.sampleRate);
-
-        setAudioUrl(prev => {
-          if (prev) URL.revokeObjectURL(prev);
-          return URL.createObjectURL(wavBlob);
-        });
-
-        setStatus('Ready');
+        mixedBufferRef.current = mixAudio(mixOpts);
+        handleRemaster();
       } catch (err: any) {
         setStatus(`Mix error: ${err.message}`);
       }
     }, 10);
-  }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs]);
+  }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs, handleRemaster]);
+
+  // Separate effect specifically for when mp3Bitrate changes, so it doesn't trigger a remaster or remix
+  useEffect(() => {
+      if (masteredBufferRef.current) {
+          triggerMp3Encode();
+      }
+  }, [mp3Bitrate, triggerMp3Encode]); // ONLY trigger MP3 encode when bitrate changes
+
+  // Remove handleRemaster from dependencies here to break cascade
+  useEffect(() => {
+      if (mixedBufferRef.current) {
+          handleRemaster();
+      }
+  }, [limiterEnabled, handleRemaster]);
 
   useEffect(() => {
     worker.current = new Worker(new URL('./worker.ts', import.meta.url), {
       type: 'module'
     });
+
+    mp3WorkerRef.current = new Worker(new URL('./mp3Worker.ts', import.meta.url), {
+      type: 'module'
+    });
+
+    mp3WorkerRef.current.onmessage = (e) => {
+        const { type, payload } = e.data;
+        if (type === 'MP3_READY') {
+            setMp3Url(prev => {
+                if (prev) URL.revokeObjectURL(prev);
+                return URL.createObjectURL(payload.blob);
+            });
+            setStatus('Ready');
+        } else if (type === 'MP3_ERROR') {
+            setStatus(`MP3 Encode Error: ${payload}`);
+        }
+    };
 
     worker.current.onmessage = (e) => {
       const { type, payload } = e.data;
@@ -176,6 +263,7 @@ function App() {
 
     return () => {
       worker.current?.terminate();
+      mp3WorkerRef.current?.terminate();
     };
   }, []);
 
@@ -317,6 +405,21 @@ function App() {
                 setFadeOutMs={setFadeOutMs}
                 duckingEnabled={duckingEnabled}
                 setDuckingEnabled={setDuckingEnabled}
+            />
+          )}
+          {activeSection === 'master' && (
+            <MasterWorkspace
+                limiterEnabled={limiterEnabled}
+                setLimiterEnabled={setLimiterEnabled}
+                masterMeter={masterMeter}
+            />
+          )}
+          {activeSection === 'export' && (
+            <ExportWorkspace
+                mp3Bitrate={mp3Bitrate}
+                setMp3Bitrate={setMp3Bitrate}
+                audioUrl={audioUrl}
+                mp3Url={mp3Url}
             />
           )}
         </main>

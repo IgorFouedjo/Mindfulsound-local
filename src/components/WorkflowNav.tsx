@@ -1,13 +1,14 @@
 
-
-export type WorkflowSection = 'script' | 'voice' | 'background' | 'mix';
+export type WorkflowSection = 'script' | 'voice' | 'background' | 'mix' | 'master' | 'export';
 
 export function WorkflowNav({ activeSection, onSelect }: { activeSection: WorkflowSection, onSelect: (section: WorkflowSection) => void }) {
     const sections: { id: WorkflowSection, label: string }[] = [
         { id: 'script', label: 'Script' },
         { id: 'voice', label: 'Voice' },
         { id: 'background', label: 'Background' },
-        { id: 'mix', label: 'Mix & Export' }
+        { id: 'mix', label: 'Mix' },
+        { id: 'master', label: 'Master' },
+        { id: 'export', label: 'Export' }
     ];
 
     return (

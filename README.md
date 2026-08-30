@@ -52,3 +52,12 @@ You can use the built-in lint script to test for code issues:
 ```bash
 npm run lint
 ```
+
+## Production Verification Checklist
+- [ ] Verify script parsing works across standard blocks and explicit pauses.
+- [ ] Confirm Kokoro voice generation offloads properly to the worker and completes successfully.
+- [ ] Check that background audio mixing (ducking, fades, volume) works correctly and doesn't clip excessively.
+- [ ] Validate that the transparent final mastering soft-limiter correctly restricts peaks to -1.0 dBFS without introducing distortion.
+- [ ] Verify that disabling the soft-limiter allows peaks to pass freely.
+- [ ] Export audio to WAV and confirm playback and length.
+- [ ] Export audio to MP3 at each supported bitrate (128, 192, 256, 320 kbps) and ensure the resulting file is valid.
