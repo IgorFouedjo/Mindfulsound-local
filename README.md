@@ -25,9 +25,9 @@ MindfulSound Local is a privacy-first web application that generates high-qualit
    npm install
    ```
 
-## Development
+## Development (Web)
 
-Run the application locally in development mode:
+Run the web application locally in development mode:
 
 ```bash
 npm run dev
@@ -35,15 +35,52 @@ npm run dev
 
 Open [http://localhost:5173](http://localhost:5173) in your browser.
 
-## Building for Production
+## Building for Production (Web)
 
-Build the single-page application:
+Build the single-page web application:
 
 ```bash
 npm run build
 ```
 
 This will generate a `dist` directory with production-ready static files.
+
+## Desktop App Development (Tauri)
+
+MindfulSound Local can be built as a native Windows desktop application using Tauri 2.
+
+### Prerequisites for Windows Desktop Build
+- [Rust](https://www.rust-lang.org/tools/install)
+- Visual Studio C++ Build Tools
+
+### Tauri Development
+To run the application in a native desktop window for development:
+```bash
+npm run tauri:dev
+```
+
+### Tauri Build
+To build the final NSIS Windows installer:
+```bash
+npm run tauri:build
+```
+The resulting installer will be located in `src-tauri/target/release/bundle/nsis/`.
+
+## Manual Windows Validation Checklist
+Since packaging can be configured outside of Windows, the following manual checks **must** be performed locally on a Windows machine to validate the desktop build:
+
+- [ ] **Tauri standalone window:** Application opens in its own window (no browser UI).
+- [ ] **Kokoro voice generation:** Text-to-speech inference succeeds locally within the WebView2 environment.
+- [ ] **Cached second load:** The Kokoro model loads efficiently from cache on subsequent application starts.
+- [ ] **Offline generation:** Generation functions correctly with the network disconnected after initial model caching.
+- [ ] **Project persistence:** Saved projects persist in IndexedDB across application restarts.
+- [ ] **Background import:** Uploading a background track via standard file input works normally.
+- [ ] **WAV export:** Saving a final mix as a WAV file works (uses Tauri native dialog).
+- [ ] **MP3 export:** Saving a final mix as an MP3 file works (uses Tauri native dialog).
+- [ ] **Desktop shortcut:** Installing via NSIS creates a working Desktop shortcut that launches the app directly (not PowerShell/Browser).
+- [ ] **Start Menu:** Installer creates a proper Start Menu entry.
+- [ ] **Installer upgrade preserving projects:** Running the installer over an existing installation does not wipe the IndexedDB data.
+- [ ] **Uninstall:** The standard Windows uninstaller completely and cleanly removes the application.
 
 ## Testing
 
