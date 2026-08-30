@@ -149,3 +149,73 @@ export function mixAudio(options: MixOptions): Float32Array {
 
     return out;
 }
+
+export interface MasterOptions {
+    mixed: Float32Array;
+    sampleRate: number;
+    limiterEnabled: boolean;
+    limiterCeilingDb: number;
+}
+
+export interface MasterMeter {
+    duration: number;
+    peak: number;
+    peakDbFS: number;
+    clipping: boolean;
+    limiterStatus: boolean;
+}
+
+export function masterAudio(options: MasterOptions): { mastered: Float32Array, meter: MasterMeter } {
+    const { mixed, sampleRate, limiterEnabled, limiterCeilingDb } = options;
+    const mastered = new Float32Array(mixed.length);
+    let peak = 0;
+
+    // Convert ceiling from dBFS to linear
+    const ceilingLinear = Math.pow(10, limiterCeilingDb / 20);
+
+    for (let i = 0; i < mixed.length; i++) {
+        let sample = mixed[i];
+
+        // Prevent NaN/Infinity
+        if (Number.isNaN(sample) || !Number.isFinite(sample)) {
+            sample = 0;
+        }
+
+        if (limiterEnabled) {
+            // Apply soft limiter using Math.tanh
+            // Using a simple curve that engages smoothly
+            // To ensure we don't exceed ceilingLinear:
+            // Output = ceilingLinear * Math.tanh(sample / ceilingLinear)
+            // This is completely transparent well below the ceiling, and softly limits at ceilingLinear
+            if (sample > 0) {
+                 sample = ceilingLinear * Math.tanh(sample / ceilingLinear);
+            } else if (sample < 0) {
+                 sample = -ceilingLinear * Math.tanh(-sample / ceilingLinear);
+            }
+        }
+
+        // Hard clip just in case to absolutely prevent out of bounds
+        if (sample > 1.0) sample = 1.0;
+        if (sample < -1.0) sample = -1.0;
+
+        mastered[i] = sample;
+
+        const absSample = Math.abs(sample);
+        if (absSample > peak) {
+            peak = absSample;
+        }
+    }
+
+    const peakDbFS = peak > 0 ? 20 * Math.log10(peak) : -Infinity;
+
+    return {
+        mastered,
+        meter: {
+            duration: mixed.length / sampleRate,
+            peak,
+            peakDbFS,
+            clipping: peakDbFS >= 0,
+            limiterStatus: limiterEnabled
+        }
+    };
+}

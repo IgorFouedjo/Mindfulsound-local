@@ -1,0 +1,20 @@
+1. We need to implement mastering, including:
+   - Calculate master meter (duration, peak, peak in dBFS, clipping, limiter status).
+   - Apply a soft-limiter (default -1.0 dBFS, using Math.tanh).
+   - Never create NaN/Infinity.
+   - Limit operates only on final master.
+   - Master should be deterministically isolated (explicit pause durations don't change).
+2. Add local MP3 export using lamejs:
+   - Need to add `lamejs` dependency.
+   - Prefer a Web Worker for MP3 encoding.
+   - Support bitrates: 128, 192, 256, 320 kbps (192 kbps default).
+3. Update UI flow to include "Master" and "Export":
+   - Update `WorkflowNav.tsx` to separate Mix, Master, Export sections.
+   - Ensure states for Mastering (limiter toggle).
+   - Keep MP3 bitrate settings.
+4. Update `src/App.tsx` and `src/mixer.ts` for mastering and meter extraction.
+   - Changing mastering must not regenerate Kokoro.
+   - Changing MP3 bitrate must not remix or regenerate.
+5. Create `mp3Worker.ts`.
+6. Add unit tests for mastering and MP3 export.
+7. Update `README.md`.

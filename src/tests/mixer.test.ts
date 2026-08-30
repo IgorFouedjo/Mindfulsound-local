@@ -46,3 +46,22 @@ describe('mixer', () => {
         expect(res.every(v => v >= -1 && v <= 1)).toBe(true);
     });
 });
+
+import { masterAudio } from '../mixer';
+
+describe('masterAudio', () => {
+    it('returns meter with duration and peak safely', () => {
+        const mixed = new Float32Array([0.0, 0.5, -0.5, 0.1, 0.0]);
+        const res = masterAudio({ mixed, sampleRate: 24000, limiterEnabled: false, limiterCeilingDb: -1.0 });
+        expect(res.meter.peak).toBe(0.5);
+        expect(res.meter.duration).toBe(mixed.length / 24000);
+        expect(res.meter.peakDbFS).toBeCloseTo(20 * Math.log10(0.5));
+    });
+
+    it('handles zero cleanly', () => {
+        const mixed = new Float32Array([0.0, 0.0, 0.0]);
+        const res = masterAudio({ mixed, sampleRate: 24000, limiterEnabled: false, limiterCeilingDb: -1.0 });
+        expect(res.meter.peak).toBe(0);
+        expect(res.meter.peakDbFS).toBe(-Infinity);
+    });
+});
