@@ -52,3 +52,24 @@ You can use the built-in lint script to test for code issues:
 ```bash
 npm run lint
 ```
+
+## Desktop Build (Windows)
+
+We use Tauri 2 to package MindfulSound Local into a standalone native application.
+
+**Development Commands:**
+- `npm run tauri:dev`: Runs the Tauri application in development mode with a browser-like inspector.
+- `npm run tauri:build`: Compiles the final production application (e.g. NSIS installer for Windows).
+
+### Manual Windows Validation Checklist
+Since packaging might occur on a non-Windows host (like Linux), please perform the following checks on a real Windows machine:
+- [ ] Ensure the native standalone application launches successfully.
+- [ ] Verify that Kokoro voice generation successfully completes via WebView2.
+- [ ] Confirm second load uses cached model files correctly offline.
+- [ ] Verify background audio import and WAV mix export works through the native file dialogs.
+- [ ] Check that the installer correctly creates a desktop shortcut and a Start Menu entry that launches the app (not PowerShell/Browser).
+- [ ] Ensure upgrades preserve stored projects/settings.
+- [ ] Verify MP3 export works correctly.
+- [ ] Check that the installer is a normal NSIS installer.
+- [ ] Check that project persistence correctly saves and restores data inside WebView2.
+- [ ] Ensure the application uninstalls correctly without leaving behind extraneous user data unless intended.
