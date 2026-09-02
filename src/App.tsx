@@ -7,6 +7,11 @@ import { parseScript, getScriptStats } from './parser';
 // Components
 import { Header } from './components/Header';
 import { WorkflowNav, type WorkflowSection } from "./components/WorkflowNav";
+import { MasterWorkspace } from "./components/MasterWorkspace";
+import { ExportWorkspace } from "./components/ExportWorkspace";
+import { ProjectWorkspace } from "./components/ProjectWorkspace";
+import { masterAudio, type MasterStats } from "./mastering";
+import { saveProject, loadProject, type ProjectState } from "./db";
 import { ScriptWorkspace } from './components/ScriptWorkspace';
 import { VoiceWorkspace } from './components/VoiceWorkspace';
 import { BackgroundWorkspace } from './components/BackgroundWorkspace';
@@ -81,7 +86,19 @@ function App() {
   const [naturalPacing, setNaturalPacing] = useState(true);
   const [basePacingMs, setBasePacingMs] = useState(280);
 
+  // Mastering & Export
+  const [limiterEnabled, setLimiterEnabled] = useState(true);
+  const [masterStats, setMasterStats] = useState<MasterStats | null>(null);
+  const [mp3Bitrate, setMp3Bitrate] = useState(192);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<string | null>(null);
+
+  const currentProjectRef = useRef<string>('default-project');
+  const finalAudioBufferRef = useRef<Float32Array | null>(null);
+
+
   const worker = useRef<Worker | null>(null);
+  const mp3WorkerRef = useRef<Worker | null>(null);
 
   // Audio refs
   const narrationBufferRef = useRef<Float32Array | null>(null);
@@ -89,10 +106,11 @@ function App() {
   const narrationSampleRateRef = useRef<number>(24000);
   const bgAudioContext = useRef<AudioContext | null>(null);
 
+
   const handleRemix = useCallback(() => {
     if (!narrationBufferRef.current) return;
 
-    setStatus('Rendering mix...');
+    setStatus('Rendering mix and mastering...');
 
     setTimeout(() => {
       try {
@@ -110,8 +128,16 @@ function App() {
           fadeOutMs
         };
 
+        // 1. Mix
         const mixedBuffer = mixAudio(mixOpts);
-        const wavBlob = encodeWAV(mixedBuffer, mixOpts.sampleRate);
+
+        // 2. Master
+        const masterRes = masterAudio(mixedBuffer, mixOpts.sampleRate, { limiterEnabled });
+
+        finalAudioBufferRef.current = masterRes.mastered;
+        setMasterStats(masterRes.stats);
+
+        const wavBlob = encodeWAV(masterRes.mastered, mixOpts.sampleRate);
 
         setAudioUrl(prev => {
           if (prev) URL.revokeObjectURL(prev);
@@ -123,7 +149,61 @@ function App() {
         setStatus(`Mix error: ${err.message}`);
       }
     }, 10);
-  }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs]);
+  }, [narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs, limiterEnabled]);
+
+
+  useEffect(() => {
+    mp3WorkerRef.current = new Worker(new URL('./mp3Worker.ts', import.meta.url), { type: 'module' });
+    mp3WorkerRef.current.onmessage = async (e) => {
+        const { type, payload } = e.data;
+        if (type === 'PROGRESS') {
+            setExportProgress(payload);
+        } else if (type === 'DONE') {
+            setIsExporting(false);
+            setExportProgress('Export complete.');
+
+            // Check for Tauri
+            const isTauri = !!(window as any).__TAURI_INTERNALS__;
+            if (isTauri) {
+                // mock tauri logic for standard env since we don't have tauri packages here
+                // normally we would invoke @tauri-apps/plugin-dialog
+                console.log('Tauri export simulated');
+                downloadBlob(payload, 'mindfulsound_export.mp3');
+            } else {
+                downloadBlob(payload, 'mindfulsound_export.mp3');
+            }
+        } else if (type === 'ERROR') {
+            setIsExporting(false);
+            setExportProgress('Export error: ' + payload);
+        }
+    };
+    return () => mp3WorkerRef.current?.terminate();
+  }, []);
+
+  const downloadBlob = (blob: Blob, filename: string) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+  };
+
+  const handleExportMp3 = () => {
+      if (!finalAudioBufferRef.current || isExporting) return;
+      setIsExporting(true);
+      setExportProgress('Starting export...');
+      mp3WorkerRef.current?.postMessage({
+          type: 'ENCODE_MP3',
+          payload: {
+              buffer: finalAudioBufferRef.current,
+              sampleRate: narrationSampleRateRef.current,
+              bitrate: mp3Bitrate
+          }
+      });
+  };
 
   useEffect(() => {
     worker.current = new Worker(new URL('./worker.ts', import.meta.url), {
@@ -177,6 +257,44 @@ function App() {
     return () => {
       worker.current?.terminate();
     };
+  }, []);
+
+
+  useEffect(() => {
+      const project: ProjectState = {
+          id: currentProjectRef.current,
+          text,
+          voice,
+          naturalPacing,
+          basePacingMs,
+          narrationVolume,
+          backgroundVolume,
+          duckingEnabled,
+          fadeInMs,
+          fadeOutMs,
+          limiterEnabled,
+          mp3Bitrate,
+          updatedAt: Date.now()
+      };
+      saveProject(project).catch(console.error);
+  }, [text, voice, naturalPacing, basePacingMs, narrationVolume, backgroundVolume, duckingEnabled, fadeInMs, fadeOutMs, limiterEnabled, mp3Bitrate]);
+
+  useEffect(() => {
+      loadProject(currentProjectRef.current).then(p => {
+          if (p) {
+              setText(p.text);
+              setVoice(p.voice);
+              setNaturalPacing(p.naturalPacing);
+              setBasePacingMs(p.basePacingMs);
+              setNarrationVolume(p.narrationVolume);
+              setBackgroundVolume(p.backgroundVolume);
+              setDuckingEnabled(p.duckingEnabled);
+              setFadeInMs(p.fadeInMs);
+              setFadeOutMs(p.fadeOutMs);
+              if (p.limiterEnabled !== undefined) setLimiterEnabled(p.limiterEnabled);
+              if (p.mp3Bitrate !== undefined) setMp3Bitrate(p.mp3Bitrate);
+          }
+      });
   }, []);
 
   const scriptStats = useMemo(() => {
@@ -305,6 +423,28 @@ function App() {
                 handleBgRemove={handleBgRemove}
             />
           )}
+
+          {activeSection === 'project' && (
+            <ProjectWorkspace />
+          )}
+          {activeSection === 'master' && (
+            <MasterWorkspace
+                limiterEnabled={limiterEnabled}
+                setLimiterEnabled={setLimiterEnabled}
+                stats={masterStats}
+            />
+          )}
+          {activeSection === 'export' && (
+            <ExportWorkspace
+                audioUrl={audioUrl}
+                mp3Bitrate={mp3Bitrate}
+                setMp3Bitrate={setMp3Bitrate}
+                handleExportMp3={handleExportMp3}
+                isExporting={isExporting}
+                exportProgress={exportProgress}
+            />
+          )}
+
           {activeSection === 'mix' && (
             <MixWorkspace
                 narrationVolume={narrationVolume}
