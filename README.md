@@ -45,6 +45,35 @@ npm run build
 
 This will generate a `dist` directory with production-ready static files.
 
+## Tauri Windows Desktop Build
+
+MindfulSound Local can be built as a native Windows desktop application using Tauri 2.
+
+### Windows-Local Build Steps
+
+To package the application on a Windows machine:
+1. Ensure Rust, Node.js, and the Tauri prerequisites (like MSVC and WebView2) are installed.
+2. Install dependencies via `pnpm install`
+3. Run the Tauri build command:
+   ```bash
+   pnpm run tauri:build
+   ```
+4. Once completed, the NSIS installer will be located in `src-tauri/target/release/bundle/nsis/`.
+
+### Windows Manual Validation Checklist
+
+Since the primary development environment might not be Windows, ensure the following are verified manually on a target Windows machine:
+- [ ] **Tauri Standalone Window:** Application opens in a normal resizable native window.
+- [ ] **Kokoro Voice Generation:** Voice generation completes successfully using WebGPU (or WASM fallback).
+- [ ] **Model Cache:** Caching works; second load of the application loads the model without re-downloading.
+- [ ] **Offline Generation:** Generating speech works entirely offline after the initial model cache.
+- [ ] **Project Persistence:** IndexedDB saves and restores state across application closes/upgrades.
+- [ ] **Background Audio Import:** User can import local audio files as a background track.
+- [ ] **Audio Export:** WAV/MP3 final mix and narration-only exports successfully using the native file save dialog.
+- [ ] **Start Menu & Desktop Shortcut:** The NSIS installer properly creates a desktop shortcut and a Start Menu entry, both launching the executable directly.
+- [ ] **Upgrade Preservation:** Running a new installer over an old version preserves IndexedDB state.
+- [ ] **Uninstall:** The Windows uninstaller cleanly removes the application without issues.
+
 ## Testing
 
 You can use the built-in lint script to test for code issues:

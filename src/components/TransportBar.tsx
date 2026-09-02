@@ -1,7 +1,10 @@
 
 
+import { save } from '@tauri-apps/plugin-dialog';
+import { writeFile } from '@tauri-apps/plugin-fs';
+
 export function TransportBar({
-        audioUrl,
+    audioUrl,
     narrationOnlyUrl,
     narrationDuration,
     bgFileName
@@ -39,9 +42,36 @@ export function TransportBar({
 
             <div className="transport-actions">
                 {audioUrl && (
-                    <a href={audioUrl} download="mindfulsound-final-mix.wav" className="btn-primary">
+                    <button
+                        className="btn-primary"
+                        onClick={async () => {
+                            if ('__TAURI_INTERNALS__' in window) {
+                                try {
+                                    const filePath = await save({
+                                        filters: [{
+                                            name: 'Audio',
+                                            extensions: ['wav']
+                                        }],
+                                        defaultPath: 'mindfulsound-final-mix.wav'
+                                    });
+                                    if (filePath) {
+                                        const response = await fetch(audioUrl);
+                                        const arrayBuffer = await response.arrayBuffer();
+                                        await writeFile(filePath, new Uint8Array(arrayBuffer));
+                                    }
+                                } catch (err) {
+                                    console.error("Error saving file in Tauri:", err);
+                                }
+                            } else {
+                                const a = document.createElement('a');
+                                a.href = audioUrl;
+                                a.download = 'mindfulsound-final-mix.wav';
+                                a.click();
+                            }
+                        }}
+                    >
                         Download Final Mix
-                    </a>
+                    </button>
                 )}
             </div>
         </div>
