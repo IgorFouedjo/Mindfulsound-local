@@ -1,5 +1,8 @@
 
 
+import { save } from '@tauri-apps/plugin-dialog';
+import { writeFile } from '@tauri-apps/plugin-fs';
+
 export function TransportBar({
         audioUrl,
     narrationOnlyUrl,
@@ -12,6 +15,32 @@ export function TransportBar({
     narrationDuration: number | null,
     bgFileName: string | null
 }) {
+    const handleDownload = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+        if ('__TAURI_INTERNALS__' in window) {
+            e.preventDefault();
+            try {
+                const response = await fetch(audioUrl!);
+                const blob = await response.blob();
+                const arrayBuffer = await blob.arrayBuffer();
+                const uint8Array = new Uint8Array(arrayBuffer);
+
+                const filePath = await save({
+                    filters: [{
+                        name: 'WAV',
+                        extensions: ['wav']
+                    }],
+                    defaultPath: 'mindfulsound-final-mix.wav'
+                });
+
+                if (filePath) {
+                    await writeFile(filePath, uint8Array);
+                }
+            } catch (error) {
+                console.error("Failed to save file natively", error);
+            }
+        }
+    };
+
     return (
         <div className="transport-bar">
             <div className="transport-info">
@@ -39,7 +68,7 @@ export function TransportBar({
 
             <div className="transport-actions">
                 {audioUrl && (
-                    <a href={audioUrl} download="mindfulsound-final-mix.wav" className="btn-primary">
+                    <a href={audioUrl} download="mindfulsound-final-mix.wav" className="btn-primary" onClick={handleDownload}>
                         Download Final Mix
                     </a>
                 )}
